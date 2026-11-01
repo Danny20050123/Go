@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import Leaderboard from "./leaderboard";
 
 type Pokemon = {
   id: number;
@@ -10,6 +11,7 @@ type Pokemon = {
 };
 
 type Draft = {
+  game_id: number;
   player_id: string;
   choices: Pokemon[];
   team: Pokemon[];
@@ -23,8 +25,10 @@ const apiURL = process.env.NEXT_PUBLIC_API_URL;
 export default function DraftGame() {
   const [draft, setDraft] = useState<Draft | null>(null);
   const [playerID, setPlayerID] = useState("");
+  const [gameID, setGameID] = useState("");
   const [message, setMessage] = useState("Start a draft to receive three Pokemon choices.");
   const [isLoading, setIsLoading] = useState(false);
+  const [leaderboardRefreshKey, setLeaderboardRefreshKey] = useState(0);
 
   async function requestDraft(path: string, options?: RequestInit) {
     if (!apiURL) {
@@ -54,6 +58,7 @@ export default function DraftGame() {
         body: JSON.stringify({ player_id: trimmedPlayerID }),
       });
       setDraft(nextDraft);
+      setGameID(String(nextDraft.game_id));
       setMessage("Choose one Pokemon. The backend will generate the next round.");
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "Could not start draft.");
@@ -62,16 +67,43 @@ export default function DraftGame() {
     }
   }
 
+  async function loadDraft() {
+    const parsedGameID = Number(gameID);
+    if (!Number.isSafeInteger(parsedGameID) || parsedGameID < 1) {
+      setMessage("Enter a valid game ID to load a draft.");
+      return;
+    }
+
+    setIsLoading(true);
+    try {
+      const nextDraft = await requestDraft(`/api/draft/${parsedGameID}`);
+      setDraft(nextDraft);
+      setPlayerID(nextDraft.player_id);
+      setMessage(nextDraft.complete ? "Loaded completed draft." : "Draft loaded. Choose one Pokemon.");
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Could not load draft.");
+    } finally {
+      setIsLoading(false);
+    }
+  }
+
   async function choosePokemon(pokemonID: number) {
     setIsLoading(true);
     try {
-      const nextDraft = await requestDraft("/api/draft/picks", {
+      if (!draft) {
+        throw new Error("Start a draft before choosing a Pokemon.");
+      }
+
+      const nextDraft = await requestDraft(`/api/draft/${draft.game_id}/picks`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ pokemon_id: pokemonID }),
       });
       setDraft(nextDraft);
       setMessage(nextDraft.complete ? "Draft complete!" : "Pokemon selected. Choose from the next round.");
+      if (nextDraft.complete) {
+        setLeaderboardRefreshKey((key) => key + 1);
+      }
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "Could not save pick.");
     } finally {
@@ -84,6 +116,7 @@ export default function DraftGame() {
       <div className="draft-summary">
         <p>{message}</p>
         {draft && <p>Player ID: {draft.player_id}</p>}
+        {draft && <p>Game ID: {draft.game_id}</p>}
         <p>Picked: {draft?.picks ?? 0}/6</p>
         <p>Total score: {draft?.total_score ?? 0}</p>
       </div>
@@ -105,6 +138,27 @@ export default function DraftGame() {
         />
         <button type="submit" disabled={isLoading}>
           {isLoading ? "Loading..." : "Start new draft"}
+        </button>
+      </form>
+
+      <form
+        onSubmit={(event) => {
+          event.preventDefault();
+          void loadDraft();
+        }}
+      >
+        <label htmlFor="game-id">Existing game ID</label>
+        <input
+          id="game-id"
+          type="number"
+          min="1"
+          value={gameID}
+          onChange={(event) => setGameID(event.target.value)}
+          placeholder="For example: 12"
+          disabled={isLoading}
+        />
+        <button type="submit" disabled={isLoading}>
+          Load draft
         </button>
       </form>
 
@@ -142,6 +196,8 @@ export default function DraftGame() {
           )}
         </>
       )}
+
+      <Leaderboard refreshKey={leaderboardRefreshKey} />
     </section>
   );
 }

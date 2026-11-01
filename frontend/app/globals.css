@@ -37,3 +37,19 @@ button {
   border-radius: 0.5rem;
   padding: 1rem;
 }
+
+.leaderboard {
+  margin-top: 2rem;
+}
+
+.leaderboard table {
+  border-collapse: collapse;
+  width: 100%;
+}
+
+.leaderboard th,
+.leaderboard td {
+  border-bottom: 1px solid #ccc;
+  padding: 0.5rem;
+  text-align: left;
+}

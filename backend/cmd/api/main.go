@@ -11,7 +11,6 @@ import (
 	"os"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 )
 
@@ -23,12 +22,6 @@ const (
 var pokeAPIClient = &http.Client{Timeout: 5 * time.Second}
 
 var errPokemonNotFound = errors.New("pokemon not found")
-
-var currentDraft struct {
-	sync.Mutex
-	state   draftState
-	started bool
-}
 
 type pokemonResponse struct {
 	ID    int    `json:"id"`
@@ -76,6 +69,9 @@ func main() {
 	}
 	database = db
 	defer database.Close()
+	if err := initializeSchema(context.Background()); err != nil {
+		log.Fatal(err)
+	}
 
 	pokemonCache = openPokemonCache(context.Background(), os.Getenv("REDIS_URL"))
 	if pokemonCache != nil {
@@ -86,8 +82,9 @@ func main() {
 	mux.HandleFunc("/api/health", healthHandler)
 	mux.HandleFunc("GET /api/pokemon/{name}", pokemonHandler)
 	mux.HandleFunc("POST /api/draft", startDraftHandler)
-	mux.HandleFunc("GET /api/draft", getDraftHandler)
-	mux.HandleFunc("POST /api/draft/picks", pickPokemonHandler)
+	mux.HandleFunc("GET /api/draft/{gameID}", getDraftHandler)
+	mux.HandleFunc("POST /api/draft/{gameID}/picks", pickPokemonHandler)
+	mux.HandleFunc("GET /api/leaderboard", leaderboardHandler)
 
 	server := &http.Server{
 		Addr:    ":8080",
@@ -147,9 +144,6 @@ func startDraftHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	currentDraft.Lock()
-	defer currentDraft.Unlock()
-
 	state := draftState{PlayerID: playerID}
 	if err := state.generateChoices(r.Context()); err != nil {
 		log.Printf("start draft: %v", err)
@@ -157,21 +151,45 @@ func startDraftHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	currentDraft.state = state
-	currentDraft.started = true
-	writeJSON(w, http.StatusCreated, currentDraft.state.response())
-}
-
-func getDraftHandler(w http.ResponseWriter, r *http.Request) {
-	currentDraft.Lock()
-	defer currentDraft.Unlock()
-
-	if !currentDraft.started {
-		http.Error(w, errDraftNotStarted.Error(), http.StatusNotFound)
+	gameID, err := createGame(r.Context(), state)
+	if err != nil {
+		log.Printf("create game: %v", err)
+		http.Error(w, "could not create game", http.StatusInternalServerError)
 		return
 	}
 
-	writeJSON(w, http.StatusOK, currentDraft.state.response())
+	writeJSON(w, http.StatusCreated, state.response(gameID))
+}
+
+func getDraftHandler(w http.ResponseWriter, r *http.Request) {
+	gameID, ok := requestGameID(w, r)
+	if !ok {
+		return
+	}
+
+	state, err := getGame(r.Context(), gameID)
+	if err != nil {
+		if errors.Is(err, errGameNotFound) {
+			http.Error(w, err.Error(), http.StatusNotFound)
+			return
+		}
+		log.Printf("get game %d: %v", gameID, err)
+		http.Error(w, "could not load game", http.StatusInternalServerError)
+		return
+	}
+
+	writeJSON(w, http.StatusOK, state.response(gameID))
+}
+
+func leaderboardHandler(w http.ResponseWriter, r *http.Request) {
+	entries, err := getLeaderboard(r.Context())
+	if err != nil {
+		log.Printf("get leaderboard: %v", err)
+		http.Error(w, "leaderboard unavailable", http.StatusInternalServerError)
+		return
+	}
+
+	writeJSON(w, http.StatusOK, entries)
 }
 
 func pickPokemonHandler(w http.ResponseWriter, r *http.Request) {
@@ -183,38 +201,38 @@ func pickPokemonHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	currentDraft.Lock()
-	defer currentDraft.Unlock()
-
-	if !currentDraft.started {
-		http.Error(w, errDraftNotStarted.Error(), http.StatusNotFound)
+	gameID, ok := requestGameID(w, r)
+	if !ok {
 		return
 	}
 
-	nextState := currentDraft.state
-	if err := nextState.choose(r.Context(), request.PokemonID); err != nil {
+	response, err := pickGame(r.Context(), gameID, request.PokemonID)
+	if err != nil {
 		switch {
+		case errors.Is(err, errGameNotFound):
+			http.Error(w, err.Error(), http.StatusNotFound)
 		case errors.Is(err, errInvalidPick):
 			http.Error(w, err.Error(), http.StatusBadRequest)
 		case errors.Is(err, errDraftComplete):
 			http.Error(w, err.Error(), http.StatusConflict)
 		default:
-			log.Printf("pick pokemon: %v", err)
-			http.Error(w, "pokemon service unavailable", http.StatusBadGateway)
+			log.Printf("pick pokemon for game %d: %v", gameID, err)
+			http.Error(w, "could not update game", http.StatusInternalServerError)
 		}
 		return
 	}
 
-	if nextState.Picks == teamSize {
-		if err := saveHighScore(r.Context(), nextState.PlayerID, nextState.response().TotalScore); err != nil {
-			log.Printf("save high score for %q: %v", nextState.PlayerID, err)
-			http.Error(w, "could not save high score", http.StatusInternalServerError)
-			return
-		}
+	writeJSON(w, http.StatusOK, response)
+}
+
+func requestGameID(w http.ResponseWriter, r *http.Request) (int64, bool) {
+	gameID, err := strconv.ParseInt(r.PathValue("gameID"), 10, 64)
+	if err != nil || gameID < 1 {
+		http.Error(w, "game ID must be a positive number", http.StatusBadRequest)
+		return 0, false
 	}
 
-	currentDraft.state = nextState
-	writeJSON(w, http.StatusOK, currentDraft.state.response())
+	return gameID, true
 }
 
 func getPokemon(ctx context.Context, name string) (pokemon, error) {

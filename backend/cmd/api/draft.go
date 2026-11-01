@@ -14,7 +14,6 @@ const (
 )
 
 var (
-	errDraftNotStarted  = errors.New("draft has not started")
 	errInvalidPick      = errors.New("pokemon is not one of the current choices")
 	errDraftComplete    = errors.New("draft is complete")
 	errPlayerIDRequired = errors.New("player ID is required before starting a draft")
@@ -28,6 +27,7 @@ type draftState struct {
 }
 
 type draftResponse struct {
+	GameID     int64                    `json:"game_id"`
 	PlayerID   string                   `json:"player_id"`
 	Choices    [choicesPerRound]pokemon `json:"choices"`
 	Team       []pokemon                `json:"team"`
@@ -151,11 +151,12 @@ func (draft draftState) hasPokemon(pokemonID int) bool {
 	return false
 }
 
-func (draft draftState) response() draftResponse {
+func (draft draftState) response(gameID int64) draftResponse {
 	team := make([]pokemon, draft.Picks)
 	copy(team, draft.Team[:draft.Picks])
 
 	response := draftResponse{
+		GameID:   gameID,
 		PlayerID: draft.PlayerID,
 		Choices:  draft.Choices,
 		Team:     team,

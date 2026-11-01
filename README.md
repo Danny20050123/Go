@@ -41,3 +41,9 @@ unavailable, the backend logs the problem and fetches from PokéAPI instead.
 
 `GET /api/pokemon/{name}` returns a Pokémon's six base stats and its calculated
 score. For example: http://localhost:8080/api/pokemon/pikachu
+
+`GET /api/leaderboard` returns the top ten saved player high scores.
+
+`POST /api/draft` creates a persistent draft and returns its `game_id`.
+`GET /api/draft/{gameID}` loads that draft, and `POST /api/draft/{gameID}/picks`
+records a validated pick for it.
