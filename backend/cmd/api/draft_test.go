@@ -8,6 +8,8 @@ import (
 	"testing"
 )
 
+// TestGeneratePokemonIDsReturnsThreeUniqueIDsInRange protects the basic random
+// choice invariant without relying on a particular random sequence.
 func TestGeneratePokemonIDsReturnsThreeUniqueIDsInRange(t *testing.T) {
 	for range 20 {
 		ids := generatePokemonIDs()
@@ -25,6 +27,8 @@ func TestGeneratePokemonIDsReturnsThreeUniqueIDsInRange(t *testing.T) {
 	}
 }
 
+// TestStartDraftRequiresPlayerID keeps anonymous drafts out before any external
+// Pokémon request or database work occurs.
 func TestStartDraftRequiresPlayerID(t *testing.T) {
 	request := httptest.NewRequest(http.MethodPost, "/api/draft", strings.NewReader(`{}`))
 	response := httptest.NewRecorder()
@@ -36,6 +40,8 @@ func TestStartDraftRequiresPlayerID(t *testing.T) {
 	}
 }
 
+// TestDraftResponseIncludesPlayerID verifies the client receives both pieces of
+// identity needed to show and resume a game.
 func TestDraftResponseIncludesPlayerID(t *testing.T) {
 	state := draftState{PlayerID: "player-42"}
 
@@ -46,6 +52,8 @@ func TestDraftResponseIncludesPlayerID(t *testing.T) {
 	}
 }
 
+// TestDraftDatabaseValuesExcludeUnusedTeamSlots avoids saving zero-value team
+// entries while retaining all current choices for an unfinished game.
 func TestDraftDatabaseValuesExcludeUnusedTeamSlots(t *testing.T) {
 	state := draftState{
 		PlayerID: "player-42",
@@ -75,6 +83,8 @@ func TestDraftDatabaseValuesExcludeUnusedTeamSlots(t *testing.T) {
 	}
 }
 
+// TestPokemonCacheKeyNormalizesPokemonName ensures equivalent user input maps
+// to the same Redis entry.
 func TestPokemonCacheKeyNormalizesPokemonName(t *testing.T) {
 	key := pokemonCacheKey("  Pikachu  ")
 	if key != "pokemon:v1:pikachu" {
@@ -82,6 +92,8 @@ func TestPokemonCacheKeyNormalizesPokemonName(t *testing.T) {
 	}
 }
 
+// TestLeaderboardHandlerWithoutDatabase documents the API's explicit failure
+// response when its required database connection is missing.
 func TestLeaderboardHandlerWithoutDatabase(t *testing.T) {
 	previousDatabase := database
 	database = nil

@@ -1,7 +1,9 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
-  /* config options here */
+	// Standalone output copies only the traced runtime files needed by the
+	// production Docker image.
+	output: "standalone",
 };
 
 export default nextConfig;

@@ -4,6 +4,7 @@ frontend/.next/
 
 # Local environment configuration
 frontend/.env.local
+.env
 
 # Go build output
 backend/api

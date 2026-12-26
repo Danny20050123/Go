@@ -10,6 +10,8 @@ import (
 
 var errGameNotFound = errors.New("game not found")
 
+// storedGame mirrors the database row before its JSON fields are converted
+// back into the fixed-size in-memory draft representation.
 type storedGame struct {
 	ID       int64
 	PlayerID string
@@ -18,6 +20,8 @@ type storedGame struct {
 	Team     []pokemon
 }
 
+// initializeSchema creates the small set of tables and indexes needed by this
+// learning project. A migration tool can replace this startup setup later.
 func initializeSchema(ctx context.Context) error {
 	if database == nil {
 		return errors.New("database is not connected")
@@ -53,6 +57,8 @@ func initializeSchema(ctx context.Context) error {
 	return nil
 }
 
+// createGame writes an opening draft and returns the database-generated ID the
+// client must include in all later game requests.
 func createGame(ctx context.Context, state draftState) (int64, error) {
 	if database == nil {
 		return 0, errors.New("database is not connected")
@@ -77,6 +83,8 @@ func createGame(ctx context.Context, state draftState) (int64, error) {
 	return gameID, nil
 }
 
+// getGame reads a saved draft without locking it because viewing a game never
+// changes its state.
 func getGame(ctx context.Context, gameID int64) (draftState, error) {
 	if database == nil {
 		return draftState{}, errors.New("database is not connected")
@@ -95,6 +103,8 @@ func getGame(ctx context.Context, gameID int64) (draftState, error) {
 	return game.state(), nil
 }
 
+// pickGame locks one game row, validates and saves a pick, and commits its high
+// score in the same transaction if that pick finishes the team.
 func pickGame(ctx context.Context, gameID int64, pokemonID int) (draftResponse, error) {
 	if database == nil {
 		return draftResponse{}, errors.New("database is not connected")
@@ -106,6 +116,8 @@ func pickGame(ctx context.Context, gameID int64, pokemonID int) (draftResponse, 
 	}
 	defer tx.Rollback()
 
+	// FOR UPDATE prevents two nearly simultaneous picks from both advancing the
+	// same draft based on stale choices.
 	const query = `
 		SELECT id, player_id, picks, choices, team
 		FROM games
@@ -154,6 +166,8 @@ func pickGame(ctx context.Context, gameID int64, pokemonID int) (draftResponse, 
 	return nextState.response(game.ID), nil
 }
 
+// scanStoredGame centralizes row decoding for regular reads and transactional
+// locked reads.
 func scanStoredGame(row interface{ Scan(...any) error }) (storedGame, error) {
 	var game storedGame
 	var choicesJSON []byte
@@ -174,6 +188,8 @@ func scanStoredGame(row interface{ Scan(...any) error }) (storedGame, error) {
 	return game, nil
 }
 
+// state converts JSON-friendly database slices back into the fixed-size arrays
+// used by the game rules.
 func (game storedGame) state() draftState {
 	state := draftState{PlayerID: game.PlayerID, Picks: game.Picks}
 	copy(state.Choices[:], game.Choices)
@@ -181,6 +197,8 @@ func (game storedGame) state() draftState {
 	return state
 }
 
+// databaseValues avoids persisting unused array slots, while preserving the
+// current choices needed to resume an incomplete draft exactly.
 func (draft draftState) databaseValues() (string, string, error) {
 	team := make([]pokemon, draft.Picks)
 	copy(team, draft.Team[:draft.Picks])

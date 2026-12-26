@@ -1,6 +1,8 @@
 import DraftGame from "./draft-game";
 import HealthStatus from "./health-status";
 
+// Home remains a Server Component and composes the smaller client components
+// that need browser state or event handlers.
 export default function Home() {
   return (
     <main>

@@ -9,8 +9,12 @@ type LeaderboardEntry = {
   achieved_at: string;
 };
 
+// The leaderboard is fetched in the browser from the same public API base URL
+// used by the interactive draft component.
 const apiURL = process.env.NEXT_PUBLIC_API_URL;
 
+// Leaderboard reloads when DraftGame increments refreshKey after a completed
+// game, keeping the ranking separate from draft interaction state.
 export default function Leaderboard({ refreshKey }: { refreshKey: number }) {
   const [entries, setEntries] = useState<LeaderboardEntry[]>([]);
   const [message, setMessage] = useState("Loading leaderboard...");
@@ -18,6 +22,8 @@ export default function Leaderboard({ refreshKey }: { refreshKey: number }) {
   useEffect(() => {
     let cancelled = false;
 
+    // The cancellation flag prevents a late network response from updating this
+    // component after React has removed it from the page.
     async function loadLeaderboard() {
       if (!apiURL) {
         if (!cancelled) {

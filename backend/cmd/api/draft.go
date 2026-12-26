@@ -19,6 +19,7 @@ var (
 	errPlayerIDRequired = errors.New("player ID is required before starting a draft")
 )
 
+// draftState holds one game's authoritative server-side progress.
 type draftState struct {
 	PlayerID string
 	Choices  [choicesPerRound]pokemon
@@ -26,6 +27,8 @@ type draftState struct {
 	Picks    int
 }
 
+// draftResponse is the frontend-safe view of a draft. The total score is
+// derived here so the browser never supplies or calculates it.
 type draftResponse struct {
 	GameID     int64                    `json:"game_id"`
 	PlayerID   string                   `json:"player_id"`
@@ -141,6 +144,7 @@ func (draft *draftState) choose(ctx context.Context, pokemonID int) error {
 	return errInvalidPick
 }
 
+// hasPokemon stops a player from receiving a Pokémon already on their team.
 func (draft draftState) hasPokemon(pokemonID int) bool {
 	for _, pokemon := range draft.Team[:draft.Picks] {
 		if pokemon.ID == pokemonID {
@@ -151,6 +155,8 @@ func (draft draftState) hasPokemon(pokemonID int) bool {
 	return false
 }
 
+// response copies only selected team members and totals their server-calculated
+// scores for the API response.
 func (draft draftState) response(gameID int64) draftResponse {
 	team := make([]pokemon, draft.Picks)
 	copy(team, draft.Team[:draft.Picks])
@@ -170,6 +176,7 @@ func (draft draftState) response(gameID int64) draftResponse {
 	return response
 }
 
+// containsID is a small duplicate check used while generating random choices.
 func containsID(ids []int, target int) bool {
 	for _, id := range ids {
 		if id == target {

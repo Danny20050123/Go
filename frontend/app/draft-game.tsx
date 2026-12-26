@@ -20,8 +20,12 @@ type Draft = {
   total_score: number;
 };
 
+// This public URL is compiled into the browser bundle. It intentionally points
+// to the API's browser-reachable address, not Docker's internal service name.
 const apiURL = process.env.NEXT_PUBLIC_API_URL;
 
+// DraftGame owns browser-only interaction state while leaving validation,
+// scoring, and game persistence to the Go API.
 export default function DraftGame() {
   const [draft, setDraft] = useState<Draft | null>(null);
   const [playerID, setPlayerID] = useState("");
@@ -30,6 +34,8 @@ export default function DraftGame() {
   const [isLoading, setIsLoading] = useState(false);
   const [leaderboardRefreshKey, setLeaderboardRefreshKey] = useState(0);
 
+  // requestDraft keeps every draft request on the same configured API base URL
+  // and turns non-success responses into visible UI messages.
   async function requestDraft(path: string, options?: RequestInit) {
     if (!apiURL) {
       throw new Error("NEXT_PUBLIC_API_URL is not configured.");
@@ -43,6 +49,8 @@ export default function DraftGame() {
     return (await response.json()) as Draft;
   }
 
+  // startDraft sends only the player's identifier; opening choices are created
+  // on the server so the client cannot influence the random selection.
   async function startDraft() {
     const trimmedPlayerID = playerID.trim();
     if (!trimmedPlayerID) {
@@ -67,6 +75,8 @@ export default function DraftGame() {
     }
   }
 
+  // loadDraft lets a player resume PostgreSQL-backed progress after a refresh
+  // or after the API container has restarted.
   async function loadDraft() {
     const parsedGameID = Number(gameID);
     if (!Number.isSafeInteger(parsedGameID) || parsedGameID < 1) {
@@ -87,6 +97,8 @@ export default function DraftGame() {
     }
   }
 
+  // choosePokemon sends the selected ID to the game-specific endpoint. The API
+  // validates that it is one of the three choices before saving it.
   async function choosePokemon(pokemonID: number) {
     setIsLoading(true);
     try {
@@ -102,6 +114,8 @@ export default function DraftGame() {
       setDraft(nextDraft);
       setMessage(nextDraft.complete ? "Draft complete!" : "Pokemon selected. Choose from the next round.");
       if (nextDraft.complete) {
+        // A completed pick may change the player's best score, so refresh the
+        // separate leaderboard component after the response is accepted.
         setLeaderboardRefreshKey((key) => key + 1);
       }
     } catch (error) {

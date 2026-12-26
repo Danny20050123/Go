@@ -15,14 +15,17 @@ import (
 )
 
 const (
-	frontendOrigin = "http://localhost:3000"
-	pokeAPIURL     = "https://pokeapi.co/api/v2/pokemon/"
+	defaultFrontendOrigin = "http://localhost:3000"
+	pokeAPIURL            = "https://pokeapi.co/api/v2/pokemon/"
 )
 
+// pokeAPIClient has a short timeout so an unavailable upstream API cannot hold
+// a draft request open indefinitely.
 var pokeAPIClient = &http.Client{Timeout: 5 * time.Second}
 
 var errPokemonNotFound = errors.New("pokemon not found")
 
+// pokemonResponse models only the PokéAPI fields the game needs.
 type pokemonResponse struct {
 	ID    int    `json:"id"`
 	Name  string `json:"name"`
@@ -44,6 +47,7 @@ type pokemonResponse struct {
 	} `json:"stats"`
 }
 
+// baseStats holds the six values that make up a Pokémon's draft score.
 type baseStats struct {
 	HP             int `json:"hp"`
 	Attack         int `json:"attack"`
@@ -53,6 +57,8 @@ type baseStats struct {
 	Speed          int `json:"speed"`
 }
 
+// pokemon is the game-facing representation stored in drafts and returned to
+// the frontend. It deliberately omits PokéAPI fields the game does not use.
 type pokemon struct {
 	ID    int       `json:"id"`
 	Name  string    `json:"name"`
@@ -62,6 +68,8 @@ type pokemon struct {
 	Score int       `json:"score"`
 }
 
+// main opens the required backing services, registers API routes, and starts
+// the HTTP server.
 func main() {
 	db, err := openDatabase(context.Background(), os.Getenv("DATABASE_URL"))
 	if err != nil {
@@ -86,9 +94,10 @@ func main() {
 	mux.HandleFunc("POST /api/draft/{gameID}/picks", pickPokemonHandler)
 	mux.HandleFunc("GET /api/leaderboard", leaderboardHandler)
 
+	port := environmentOrDefault("PORT", "8080")
 	server := &http.Server{
-		Addr:    ":8080",
-		Handler: cors(mux),
+		Addr:    ":" + port,
+		Handler: cors(mux, environmentOrDefault("FRONTEND_ORIGIN", defaultFrontendOrigin)),
 	}
 
 	log.Printf("API listening on http://localhost%s", server.Addr)
@@ -97,6 +106,19 @@ func main() {
 	}
 }
 
+// environmentOrDefault keeps local defaults convenient while allowing Docker
+// and deployment environments to supply their own configuration.
+func environmentOrDefault(name, fallback string) string {
+	value := strings.TrimSpace(os.Getenv(name))
+	if value == "" {
+		return fallback
+	}
+
+	return value
+}
+
+// healthHandler gives load balancers and local tooling a lightweight liveness
+// check without exposing internal service details.
 func healthHandler(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		w.Header().Set("Allow", http.MethodGet)
@@ -107,6 +129,7 @@ func healthHandler(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
 
+// pokemonHandler returns one Pokémon for the standalone data lookup endpoint.
 func pokemonHandler(w http.ResponseWriter, r *http.Request) {
 	name := strings.ToLower(strings.TrimSpace(r.PathValue("name")))
 	if name == "" {
@@ -129,6 +152,8 @@ func pokemonHandler(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, pokemon)
 }
 
+// startDraftHandler validates a player ID, generates the opening choices, and
+// persists a new game before returning its ID to the frontend.
 func startDraftHandler(w http.ResponseWriter, r *http.Request) {
 	var request struct {
 		PlayerID string `json:"player_id"`
@@ -161,6 +186,8 @@ func startDraftHandler(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, state.response(gameID))
 }
 
+// getDraftHandler reloads a persisted game so a player can resume after a page
+// refresh or API restart.
 func getDraftHandler(w http.ResponseWriter, r *http.Request) {
 	gameID, ok := requestGameID(w, r)
 	if !ok {
@@ -181,6 +208,7 @@ func getDraftHandler(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, state.response(gameID))
 }
 
+// leaderboardHandler exposes the highest saved score for each player.
 func leaderboardHandler(w http.ResponseWriter, r *http.Request) {
 	entries, err := getLeaderboard(r.Context())
 	if err != nil {
@@ -192,6 +220,8 @@ func leaderboardHandler(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, entries)
 }
 
+// pickPokemonHandler applies one validated choice to a particular persisted
+// game. The database layer handles the transaction and concurrent pick safety.
 func pickPokemonHandler(w http.ResponseWriter, r *http.Request) {
 	var request struct {
 		PokemonID int `json:"pokemon_id"`
@@ -225,6 +255,8 @@ func pickPokemonHandler(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, response)
 }
 
+// requestGameID parses the path parameter once so all game routes reject the
+// same malformed IDs consistently.
 func requestGameID(w http.ResponseWriter, r *http.Request) (int64, bool) {
 	gameID, err := strconv.ParseInt(r.PathValue("gameID"), 10, 64)
 	if err != nil || gameID < 1 {
@@ -235,6 +267,8 @@ func requestGameID(w http.ResponseWriter, r *http.Request) (int64, bool) {
 	return gameID, true
 }
 
+// getPokemon follows a cache-aside flow: return Redis data first, otherwise
+// fetch PokéAPI data and store the successful result for later requests.
 func getPokemon(ctx context.Context, name string) (pokemon, error) {
 	if cached, found := getCachedPokemon(ctx, name); found {
 		return cached, nil
@@ -294,10 +328,14 @@ func getPokemon(ctx context.Context, name string) (pokemon, error) {
 	return result, nil
 }
 
+// getPokemonByID keeps random draft selection on the same cached lookup path
+// as name-based API requests.
 func getPokemonByID(ctx context.Context, id int) (pokemon, error) {
 	return getPokemon(ctx, strconv.Itoa(id))
 }
 
+// writeJSON is the shared response writer so every successful API response has
+// the same content type and encoding behavior.
 func writeJSON(w http.ResponseWriter, status int, value any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
@@ -306,11 +344,13 @@ func writeJSON(w http.ResponseWriter, status int, value any) {
 	}
 }
 
-func cors(next http.Handler) http.Handler {
+// cors permits browser calls only from the configured frontend origin instead
+// of allowing every origin to make requests to the API.
+func cors(next http.Handler, allowedOrigin string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		origin := r.Header.Get("Origin")
-		if origin == frontendOrigin {
-			w.Header().Set("Access-Control-Allow-Origin", frontendOrigin)
+		if origin == allowedOrigin {
+			w.Header().Set("Access-Control-Allow-Origin", allowedOrigin)
 		}
 
 		if r.Method == http.MethodOptions {

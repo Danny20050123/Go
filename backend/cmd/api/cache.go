@@ -10,10 +10,14 @@ import (
 	"github.com/redis/go-redis/v9"
 )
 
+// Pokémon metadata changes rarely, so a one-day cache avoids repeated external
+// requests while still allowing eventual refreshes.
 const pokemonCacheTTL = 24 * time.Hour
 
 var pokemonCache *redis.Client
 
+// openPokemonCache treats Redis as an optional performance dependency. The
+// game can still work from PokéAPI when Redis is not configured or unavailable.
 func openPokemonCache(ctx context.Context, redisURL string) *redis.Client {
 	if strings.TrimSpace(redisURL) == "" {
 		log.Print("Redis cache disabled: REDIS_URL is not set")
@@ -39,6 +43,8 @@ func openPokemonCache(ctx context.Context, redisURL string) *redis.Client {
 	return client
 }
 
+// getCachedPokemon returns false for both cache misses and Redis failures so
+// callers can safely fall back to the source API.
 func getCachedPokemon(ctx context.Context, name string) (pokemon, bool) {
 	if pokemonCache == nil {
 		return pokemon{}, false
@@ -66,6 +72,8 @@ func getCachedPokemon(ctx context.Context, name string) (pokemon, bool) {
 	return cached, true
 }
 
+// cachePokemon stores only successful source responses; cache write failures
+// are logged but never turn a valid API response into an error.
 func cachePokemon(ctx context.Context, name string, value pokemon) {
 	if pokemonCache == nil {
 		return
@@ -83,6 +91,8 @@ func cachePokemon(ctx context.Context, name string, value pokemon) {
 	}
 }
 
+// pokemonCacheKey normalizes equivalent lookups and includes a version prefix
+// so a future cached JSON shape can be invalidated by changing the version.
 func pokemonCacheKey(name string) string {
 	return "pokemon:v1:" + strings.ToLower(strings.TrimSpace(name))
 }

@@ -5,6 +5,27 @@ Next.js frontend and a Go backend.
 
 ## Local development
 
+### Docker services
+
+To run PostgreSQL, Redis, the Go API, and the Next.js frontend together with
+Docker Compose, first
+create your local environment file:
+
+```powershell
+Copy-Item .env.example .env
+```
+
+Edit `.env` and replace `replace_with_a_local_dev_password` with a password
+made of letters, numbers, and underscores. Then start the services:
+
+```powershell
+docker compose up --build
+```
+
+The frontend is available at http://localhost:3000 and the API is available at
+http://localhost:8080. PostgreSQL and Redis are kept on the internal Docker
+network and are not exposed as Windows host ports.
+
 Start the backend:
 
 ```powershell
